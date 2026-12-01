@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>sharepoint-files-background</AssemblyName>
+    <RootNamespace>SharePointFiles</RootNamespace>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SharePointFiles\SharePointFiles.csproj" />
+  </ItemGroup>
+</Project>

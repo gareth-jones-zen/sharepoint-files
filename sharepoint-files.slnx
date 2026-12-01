@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/SharePointFiles/SharePointFiles.csproj" />
+  <Project Path="src/SharePointFiles.Console/SharePointFiles.Console.csproj" />
+  <Project Path="src/SharePointFiles.Background/SharePointFiles.Background.csproj" />
+
+  <Project Path="tests/SharePointFiles.Tests/SharePointFiles.Tests.csproj" />
+</Solution>
