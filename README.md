@@ -168,7 +168,8 @@ written: automatically by sharepoint-files (source monthly-update)
 ---
 ```
 
-**The conversion**, from the deck's Open XML (no Office, no Python):
+**The conversion**, from the deck's Open XML (no Office, no Python), is [background-tools-lib](https://github.com/gareth-jones-zen/background-tools-lib)'s
+`Decks`, shared with doc-filer. Its picture extraction stays off here: the PDF kept beside each deck shows the pictures.
 
 - `## Slide N: <title>` for each slide in the deck's order, `(hidden)` after a hidden one's.
 - Text frames in reading order (top to bottom, then left to right), placeholders where their layout puts them, groups
