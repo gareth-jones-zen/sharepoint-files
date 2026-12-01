@@ -169,6 +169,12 @@ public static class Cli
             host.Out.WriteLine("Switched off (enabled = false in the settings): nothing done.");
             return 0;
         }
+        if (config.Sources.Count == 0 && options.Source is null)
+        {
+            // A new install's settings: nothing to watch yet is no failure (the task stays quiet until a source is added).
+            host.Out.WriteLine($"No [[source]] in {config.Path} yet: nothing to do. The README has an example.");
+            return 0;
+        }
         if (options.Command == "run" && mode == Mode.Run && !config.Schedule.IsActive(host.Now(), out var outside))
         {
             host.Out.WriteLine($"Outside the [schedule] ({outside}): nothing done.");

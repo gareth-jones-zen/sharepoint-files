@@ -395,7 +395,7 @@ public class ConfigTests
     }
 
     [Fact]
-    public void The_template_loads()
+    public void The_template_loads_and_a_run_with_no_source_yet_is_quiet()
     {
         var folder = Path.Combine(Path.GetTempPath(), "spf-config-" + Guid.NewGuid().ToString("N"));
         try
@@ -404,6 +404,17 @@ public class ConfigTests
             var config = Config.Load(path, name => name == "LOCALAPPDATA" ? folder : null);
             Assert.Empty(config.Sources);
             Assert.Equal("07:45", config.Schedule.DailyAt);
+            var notified = new List<string>();
+            var output = new StringWriter();
+            var host = new CliHost
+            {
+                Out = output, Err = output, Env = name => name == "LOCALAPPDATA" ? folder : null, Lock = false, Interactive = false,
+                Now = () => new DateTime(2026, 12, 1, 7, 45, 0), Notify = (t, _) => notified.Add(t),
+                Files = (_, _, _) => throw new InvalidOperationException("no Graph without a source"),
+            };
+            Assert.Equal(0, Cli.Run(["--config", path, "run"], host));
+            Assert.Contains("nothing to do", output.ToString());
+            Assert.Empty(notified);
         }
         finally
         {
