@@ -275,7 +275,9 @@ in a minute." where retrying may help) and exits 1 (0.3.1).
   failure still there after the window is handled as above, with "(also failing since 08:44, just after waking)".
   **Graph throttling** (a 429, or a 503 with a Retry-After: every tool runs at once on a wake) is held the same way
   (0.3.2), whether it hits a folder's listing, a download or the PDF conversion, and is never taken for a folder you
-  can't read; outside the window it's a failure as before.
+  can't read; outside the window it's a failure as before. From 0.3.3 the tools share a cap of three Outlook requests
+  in flight at once (background-tools-lib's); sharepoint-files calls only SharePoint and OneDrive, which aren't
+  Outlook's, so it's never held by it.
 - **A permission or sign-in problem says which kind it is**, through background-tools-lib's permission helper: not
   consented (run `sharepoint-files sign-in`), needs an admin's approval (the request for IT, word for word), or the
   sign-in expired. Nothing local is touched. **Refused by Graph with the permission held, or not found** (a folder you
