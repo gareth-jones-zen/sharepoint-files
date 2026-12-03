@@ -86,6 +86,7 @@ max_mb = 50                                # larger files are raised, not downlo
 since = "2026-01"                          # nothing for an earlier month is filed
 job = "monthly-update"                     # a claude-headless job queued for each new month (optional)
 review = false                             # true: a review item for each new month as well
+# enabled = false                          # 0.3.0: kept in the settings, not read (default true)
 
 [claude_headless]                          # needed when a source names a job
 config = "claude-headless.toml"            # the claude-headless settings that define the job
@@ -115,6 +116,9 @@ at_logon = true
 - **`name_pattern`** is the same, run over the file name, for files that aren't decks (a PDF kept as it is).
 - **`periods`** names a file's month by its name: the answer to a "which month?" item, or a correction.
 - **`filename`** takes `{yyyy}`, `{mm}`, `{period}` (YYYY-MM) and `{source}`.
+- **`enabled = false`** (0.3.0) keeps a source in the settings without reading it: `run`, `plan` and `backfill`
+  skip it (one line says so) unless `--source` names it. With every source off, or none at all, a run is a quiet
+  no-op: no sign-in, nothing written, nothing notified.
 - **A base**: a base's `login_hint`, `tenant`, `msal_cache` and `journal_file` are used when this file doesn't set
   them; its `[git]` and `[review]` fill in this file's own sections (even empty ones).
 
@@ -123,6 +127,12 @@ at_logon = true
 Every folder of a source is listed first (if one can't be read, nothing is done for that source this run). Then each
 file whose name matches, of the types named, is looked at in order of preference: the first folder's first, the newest
 first within a folder.
+
+**A folder you can't read is the exception (0.3.0):** Graph's 403 with the permission held, or a 404 (a folder moved,
+deleted or not shared with you). It's skipped and the source reads the folders it can, so someone who can open only
+the archive still gets its files; the log says so, and one `access/refused` review item is raised for the source
+(below). It's never a failure or a notification, and the run's `checked` stamp is still written. When the folder can
+be read again its item is cleared, and a month its copy holds replaces a less preferred folder's as usual.
 
 | What | Shown as | What happens |
 |---|---|---|
@@ -187,8 +197,9 @@ time of the last run that listed every folder (for a watchdog).
 
 ## The summary job and review items
 
-**A job is queued only for a new month newer than any filed before**, on a `run` (never a backfill, and not on a
-source's first fill). The tool writes the input to `inputs/<source>-<YYYY-MM>.json` and runs
+**A job is queued only for a new month newer than any filed before**, on a `run` (never a backfill). **A source's
+first fill by a run** (0.3.0: a new install's first run, filing everything from `since`) queues the newest month only,
+so the first summary has the month before to compare with. The tool writes the input to `inputs/<source>-<YYYY-MM>.json` and runs
 `claude-headless --config <config> queue <job> --input <file>`:
 
 ```json
@@ -213,6 +224,13 @@ monthly deck.
 | `not-ours` | The markdown path holds a file it didn't write | `period`, `markdown`, `original`, `fix` |
 | `not-committed` | `[git]` refused the commit | `error`, `files` |
 | `queue-failed` | claude-headless wouldn't queue the job | `period`, `error`, `rerun` |
+
+**A folder you can't read** (0.3.0) is one item per source under the queue source `access`, type `refused` (shared
+with every tool that reads someone else's content, so one review guide covers them), with `tool`, `name` (the
+source), `reason`, `since` and `fix`. It's raised once, not again while the folder stays unreadable (even if you've
+cleared it), and cleared when the folder reads again or the source is switched off or removed. What's refused is
+remembered in `sharepoint-files-access-refused.json` beside `state_file`. It's background-tools-lib's
+`AccessRefusals`.
 
 **The activity journal** (`journal_file`): a line per file kept, `what` = `file` (a new month) or `refile` (changed or
 replaced), `subject` the file's name, `rule` the source, `why` the month and folder, `item` the markdown's path,
@@ -254,8 +272,9 @@ With `RIGHT_HAND_TASKS=off` set, `autostart` changes nothing (for test machines)
   log says `settle: held, not notified: ...`, and the run tries again after 15 seconds, then every 30 seconds. Only a
   failure still there after the window is handled as above, with "(also failing since 08:44, just after waking)".
 - **A permission or sign-in problem says which kind it is**, through background-tools-lib's permission helper: not
-  consented (run `sharepoint-files sign-in`), needs an admin's approval (the request for IT, word for word), the
-  sign-in expired, or refused by Graph with the permission held (a folder you can't read). Nothing local is touched.
+  consented (run `sharepoint-files sign-in`), needs an admin's approval (the request for IT, word for word), or the
+  sign-in expired. Nothing local is touched. **Refused by Graph with the permission held, or not found** (a folder you
+  can't read) isn't a failure (0.3.0): the folder is skipped and one `access/refused` item raised, as above.
 - **Graph's PDF conversion failing** isn't a failure: the original and the markdown stand, and the frontmatter says
   `pdf: "none (why)"`.
 - **One file that can't be read** (not a deck, damaged) fails that file only; it's tried again next run.

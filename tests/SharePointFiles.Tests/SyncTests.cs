@@ -289,23 +289,109 @@ public class SyncTests
     }
 
     [Fact]
-    public void A_refused_folder_touches_nothing_and_is_notified_with_the_permission_helpers_words()
+    public void A_runs_first_fill_files_every_month_and_queues_the_summary_for_the_newest_only()
     {
+        // 0.3.0: a new install's first run is its backfill; its newest month gets a summary, with the month before to
+        // compare with. The months before it get none.
         using var s = new Sandbox();
-        s.Files.ListFails = new GraphRequestException(HttpStatusCode.Forbidden, "GET", "https://graph.microsoft.com/v1.0/shares/x", "{\"error\":{\"code\":\"accessDenied\",\"message\":\"Access denied\"}}");
-        Assert.Equal(2, s.Run("run"));
+        s.Files.Add(Sandbox.Page, "Monthly-Update---Nov.pptx", PptxBuilder.Monthly("Update Nov 2026"), Nov);
+        s.Files.Add(Sandbox.Archive, "Monthly Update - Oct.pptx", PptxBuilder.Monthly("Update Oct 2026"), Nov.AddDays(-30));
+        s.Files.Add(Sandbox.Archive, "Monthly Update - Sep.pptx", PptxBuilder.Monthly("Update Sep 2026"), Nov.AddDays(-60));
+        Assert.Equal(0, s.Run("plan"));
+        Assert.Contains("a run would queue job monthly for 2026-11 only (a first fill)", s.Out.ToString());
+        Assert.Equal(0, s.Run("run"));
+        Assert.Contains("queue monthly --input", Assert.Single(s.Shelled).Replace('\\', '/'));
+        var input = (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(s.Root, "inputs", "monthly-2026-11.json")))!;
+        Assert.Equal("2026-10", (string?)input["previous_period"]);
+        Assert.True(File.Exists(Path.Combine(s.Reports, "2026-09-deck.md")));
+        Assert.Equal(0, s.Run("run"));
+        Assert.Single(s.Shelled);
+    }
+
+    private static GraphRequestException Denied(string url) =>
+        new(HttpStatusCode.Forbidden, "GET", "https://graph.microsoft.com/v1.0/shares/x", "{\"error\":{\"code\":\"accessDenied\",\"message\":\"Access denied\"}}");
+
+    private static List<JsonObject> AccessItems(Sandbox s) =>
+        File.Exists(s.Queue) ? new ReviewQueue.QueueFile(s.Queue).Items("access").ToList() : [];
+
+    private static string? Checked(Sandbox s) => (string?)JsonNode.Parse(File.ReadAllText(s.State))!["checked"];
+
+    [Fact]
+    public void Folders_the_person_cant_read_are_skipped_with_one_access_item_and_nothing_notified()
+    {
+        // 0.3.0: a refusal with the permission held is a logged skip, one access/refused item, the checked stamp still
+        // written; never a failure or a notification.
+        using var s = new Sandbox();
+        s.Files.ListFails = Denied(Sandbox.Page);
+        Assert.Equal(0, s.Run("run"));
         Assert.False(Directory.Exists(s.Originals));
-        var note = Assert.Single(s.Notified);
-        Assert.Contains("Graph refused the folder with 403 accessDenied", note);
-        Assert.Equal(2, s.Run("run"));
-        Assert.Single(s.Notified);
+        Assert.Empty(s.Notified);
+        Assert.Contains("the page's folder: can't be read, skipped (Graph refused the folder with 403 accessDenied", s.Out.ToString());
+        var item = Assert.Single(AccessItems(s));
+        Assert.Equal("refused", (string?)item["type"]);
+        Assert.Equal("sharepoint-files: can't read monthly's folders", (string?)item["title"]);
+        Assert.Equal("monthly", (string?)item["name"]);
+        Assert.Equal("2026-12-01T07:45:00", Checked(s));
+        Assert.Contains("monthly: access refused, skipped", File.ReadAllText(Path.Combine(s.Root, "log.txt")));
+
+        s.Now = s.Now.AddDays(1);
+        Assert.Equal(0, s.Run("run"));
+        Assert.Single(AccessItems(s));
+        Assert.Empty(s.Notified);
+        Assert.Equal("2026-12-02T07:45:00", Checked(s));
+        Assert.True(File.Exists(Path.Combine(s.Root, "sharepoint-files-access-refused.json")));
     }
 
     [Fact]
-    public void A_folder_that_isnt_there_fails_the_source_and_is_notified_on_the_third_run()
+    public void A_refused_folder_is_skipped_and_the_others_are_read_until_it_reads_again()
     {
         using var s = new Sandbox();
+        s.Files.FolderFails[Sandbox.Page] = Denied(Sandbox.Page);
+        s.Files.Add(Sandbox.Page, "Monthly-Update---Nov.pptx", PptxBuilder.Monthly("Update Nov 2026"), Nov);
+        s.Files.Add(Sandbox.Archive, "Monthly Update - Oct.pptx", PptxBuilder.Monthly("Update Oct 2026"), Nov.AddDays(-30));
+        Assert.Equal(0, s.Run("run"));
+        Assert.Contains("2026-10", s.Markdown("2026-10"));
+        Assert.False(File.Exists(Path.Combine(s.Reports, "2026-11-deck.md")));
+        Assert.Equal("sharepoint-files: can't read the page's folder of monthly", (string?)Assert.Single(AccessItems(s))["title"]);
+        Assert.Empty(s.Notified);
+
+        s.Files.FolderFails.Clear();   // access given
+        s.Now = s.Now.AddDays(1);
+        Assert.Equal(0, s.Run("run"));
+        Assert.Contains("2026-11", s.Markdown("2026-11"));
+        Assert.Empty(AccessItems(s));
+        Assert.Contains("monthly: readable again", File.ReadAllText(Path.Combine(s.Root, "log.txt")));
+    }
+
+    [Fact]
+    public void A_folder_that_isnt_there_is_skipped_as_unreadable_and_the_rest_filed()
+    {
+        // A 404 is what Graph says for a folder moved, deleted or not shared with you: the same skip and item.
+        using var s = new Sandbox();
         s.Files.Folders.Remove(Sandbox.Archive);
+        s.Files.Add(Sandbox.Page, "Monthly-Update---Nov.pptx", PptxBuilder.Monthly("Update Nov 2026"), Nov);
+        Assert.Equal(0, s.Run("run"));
+        Assert.Contains("2026-11", s.Markdown("2026-11"));
+        Assert.Contains("not found, or not shared with you (404 itemNotFound)", (string?)Assert.Single(AccessItems(s))["reason"]);
+        Assert.Empty(s.Notified);
+    }
+
+    [Fact]
+    public void A_missing_permission_is_still_a_failure_notified_with_the_permission_helpers_words()
+    {
+        using var s = new Sandbox();
+        s.Files.ListFails = Denied(Sandbox.Page);
+        s.Files.ExplainWith = _ => PermissionProblems.NotConsented(["Files.ReadWrite.All"], null, new PermissionContext("sharepoint-files"), mayNeedAdmin: false);
+        Assert.Equal(2, s.Run("run"));
+        Assert.Contains("Files.ReadWrite.All not consented", Assert.Single(s.Notified));
+        Assert.Empty(AccessItems(s));
+    }
+
+    [Fact]
+    public void A_folder_failing_for_another_reason_still_fails_the_source_and_is_notified_on_the_third_run()
+    {
+        using var s = new Sandbox();
+        s.Files.FolderFails[Sandbox.Archive] = new GraphRequestException(HttpStatusCode.BadGateway, "GET", "x", "{}");
         s.Files.Add(Sandbox.Page, "Monthly-Update---Nov.pptx", PptxBuilder.Monthly("Update Nov 2026"), Nov);
         Assert.Equal(1, s.Run("run"));
         Assert.Equal(1, s.Run("run"));
@@ -313,6 +399,50 @@ public class SyncTests
         Assert.Equal(1, s.Run("run"));
         Assert.Single(s.Notified);
         Assert.False(Directory.Exists(s.Reports));
+        Assert.Empty(AccessItems(s));
+    }
+
+    [Fact]
+    public void A_source_switched_off_is_skipped_and_with_none_on_a_run_is_quiet()
+    {
+        using var s = new Sandbox(source: "enabled = false");
+        s.Files.ListFails = new InvalidOperationException("no Graph for a source that's off");
+        Assert.Equal(0, s.Run("run"));
+        Assert.Contains("switched off (enabled = false): nothing to do", s.Out.ToString());
+        Assert.Equal(0, s.Run("plan"));
+        Assert.Equal(0, s.Run("backfill", "--months", "3"));
+        Assert.Equal(0, s.Files.Resolved);
+        Assert.Empty(s.Notified);
+        Assert.False(File.Exists(s.State));
+
+        // Named with --source, it's read: the person asked for it.
+        s.Files.ListFails = null;
+        s.Files.Add(Sandbox.Page, "Monthly-Update---Nov.pptx", PptxBuilder.Monthly("Update Nov 2026"), Nov);
+        Assert.Equal(0, s.Run("plan", "--source", "monthly"));
+        Assert.Contains("2026-11  new", s.Out.ToString());
+    }
+
+    [Fact]
+    public void A_source_switched_off_beside_one_on_is_skipped_and_its_old_access_item_cleared()
+    {
+        using var s = new Sandbox(extra: $$"""
+
+            [[source]]
+            name = "second"
+            folders = ["{{Sandbox.TeamArchive}}"]
+            originals = "../originals2"
+            folder = "../reports/second"
+            enabled = false
+            """.Replace("\r\n", "\n"));
+        s.Files.Add(Sandbox.Page, "Monthly-Update---Nov.pptx", PptxBuilder.Monthly("Update Nov 2026"), Nov);
+        // An access item left from when the second source was on.
+        new ReviewQueue.AccessRefusals("sharepoint-files", Path.Combine(s.Root, "sharepoint-files-access-refused.json"),
+            new ReviewQueue.QueueFile(s.Queue), _ => { }).Refused("second", "refused with 403");
+        Assert.Single(AccessItems(s));
+        Assert.Equal(0, s.Run("run"));
+        Assert.Contains("second: switched off (enabled = false), skipped.", s.Out.ToString());
+        Assert.Contains("2026-11", s.Markdown("2026-11"));
+        Assert.Empty(AccessItems(s));
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Decks;
 using M365Graph;
+using ReviewQueue;
 using WinBackground;
 
 namespace SharePointFiles;
@@ -203,12 +204,21 @@ public static class Cli
             host.Out.WriteLine($"No [[source]] in {config.Path} yet: nothing to do. The README has an example.");
             return 0;
         }
+        if (options.Source is null && config.Sources.All(s => !s.Enabled))
+        {
+            // Sources written but switched off (0.3.0): as quiet as none at all. The right-hand kit's layer writes a
+            // source this way when the person can't read its folders yet.
+            host.Out.WriteLine($"Every [[source]] in {config.Path} is switched off (enabled = false): nothing to do.");
+            return 0;
+        }
         if (options.Command == "run" && mode == Mode.Run && !config.Schedule.IsActive(host.Now(), out var outside))
         {
             host.Out.WriteLine($"Outside the [schedule] ({outside}): nothing done.");
             return 0;
         }
-        var sources = config.Sources.Where(s => options.Source is null || s.Name == options.Source).ToList();
+        foreach (var off in config.Sources.Where(s => !s.Enabled && options.Source is null))
+            host.Out.WriteLine($"{off.Name}: switched off (enabled = false), skipped.");
+        var sources = config.Sources.Where(s => options.Source is null ? s.Enabled : s.Name == options.Source).ToList();
         if (sources.Count == 0)
             throw new UsageException(options.Source is null
                 ? $"{config.Path} has no [[source]] yet: add one (the README has an example)."
@@ -221,6 +231,13 @@ public static class Cli
         var problems = new List<string>();
         PermissionProblem? permission = null;
         var listedAll = true;
+        // A folder the person can't read (0.3.0): a logged skip and one access/refused review item per source, raised
+        // once and cleared when it reads again; never a failure or a notification, and the checked stamp is still
+        // written (background-tools-lib's AccessRefusals). A plan only reports it.
+        var refusals = mode == Mode.Plan ? null
+            : new AccessRefusals("sharepoint-files", AccessRefusals.Beside(config.StateFile, "sharepoint-files"), OpenReview(config, host, log), log, host.Now);
+        if (options.Source is null)
+            refusals?.Retain(config.Sources.Where(s => s.Enabled).Select(s => s.Name));
         foreach (var source in sources)
         {
             string? since = options.Command == "backfill"
@@ -254,6 +271,14 @@ public static class Cli
             }
             Report(result, mode, since, host);
             problems.AddRange(result.Problems.Select(p => $"{source.Name}: {p}"));
+            if (result.Refused.Count > 0)
+            {
+                var labels = string.Join(" and ", result.Refused.Select(r => r.Label));
+                refusals?.Refused(source.Name, string.Join("; ", result.Refused.Select(r => $"{r.Label}: {r.Reason}")),
+                    what: result.Refused.Count == source.Folders.Count ? $"{source.Name}'s folders" : $"{labels} of {source.Name}");
+            }
+            else
+                refusals?.Readable(source.Name);
         }
 
         if (mode != Mode.Plan)
@@ -279,10 +304,28 @@ public static class Cli
         return 0;
     }
 
+    /// <summary>The [review] queue, or null with none (refusals are then only logged).</summary>
+    private static QueueFile? OpenReview(Config config, CliHost host, Action<string> log)
+    {
+        if (config.Review is null)
+            return null;
+        try
+        {
+            return config.Review.Open(host.Now);
+        }
+        catch (ArgumentException error)
+        {
+            log($"[review] can't be opened, so access items aren't raised: {error.Message}");
+            return null;
+        }
+    }
+
     private static void Report(SourceResult result, Mode mode, string? since, CliHost host)
     {
         var o = host.Out;
         o.WriteLine($"{result.Name}{(since is null ? "" : $" (from {since})")}:");
+        foreach (var (label, reason) in result.Refused)
+            o.WriteLine($"  {label}: can't be read, skipped ({reason})");
         foreach (var (label, url, count) in result.Folders)
         {
             o.WriteLine($"  {label}: {count} file(s), {result.Findings.Count(f => f.Folder == label && f.Status != "not taken")} taken by name  <{url}>");

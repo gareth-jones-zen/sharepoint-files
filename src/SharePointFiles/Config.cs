@@ -39,6 +39,10 @@ public sealed class Source
     public string? Job { get; init; }
     public bool Review { get; init; }
 
+    /// <summary>false: written in the settings but switched off (0.3.0), as the right-hand kit's layer writes a source
+    /// the person can't read yet. Skipped by run, plan and backfill unless named with --source.</summary>
+    public bool Enabled { get; init; } = true;
+
     public string MarkdownPath(Period period) => Path.Combine(Folder, FileName(period));
 
     public string FileName(Period period) => Filename
@@ -88,6 +92,7 @@ public sealed class Config
         "# filename = \"{yyyy}-{mm}-deck.md\"\n" +
         "# since = \"2026-01\"                 # nothing before this month is fetched\n" +
         "# job = \"monthly-deck\"              # a claude-headless job queued for each new month\n" +
+        "# enabled = false                    # kept in the settings but not read (default true)\n" +
         "\n" +
         "# [claude_headless]\n" +
         "# config = \"claude-headless.toml\"\n" +
@@ -112,7 +117,7 @@ public sealed class Config
     private static readonly string[] SourceKeys =
     [
         "name", "page", "folders", "match", "exclude", "types", "title", "name_pattern", "combined", "periods", "drop",
-        "originals", "folder", "filename", "max_mb", "since", "job", "review",
+        "originals", "folder", "filename", "max_mb", "since", "job", "review", "enabled",
     ];
 
     /// <summary>Daily at 07:45 and at logon, unless the settings say otherwise.</summary>
@@ -320,6 +325,7 @@ public sealed class Config
                     Since = since,
                     Job = Text(t, "job", $"{where}: job"),
                     Review = Flag(t, "review", $"{where}: review", false),
+                    Enabled = Flag(t, "enabled", $"{where}: enabled", true),
                 });
             }
         }

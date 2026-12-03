@@ -172,6 +172,14 @@ public sealed class FakeFiles : IFiles
     public List<string> Downloads { get; } = [];
     public bool PdfFails { get; set; }
     public Exception? ListFails { get; set; }
+
+    /// <summary>One folder's own failure, by URL (a folder the person can't read, say).</summary>
+    public Dictionary<string, Exception> FolderFails { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What Explain says, when a test wants other than "refused with the permission held" for a 403.</summary>
+    public Func<Exception, PermissionProblem?>? ExplainWith { get; set; }
+
+    public int Resolved { get; private set; }
     private int next;
 
     public RemoteFile Add(string folderUrl, string name, byte[] bytes, DateTimeOffset modified, string? id = null, string? ctag = null)
@@ -189,8 +197,11 @@ public sealed class FakeFiles : IFiles
 
     public RemoteFolder Resolve(string url)
     {
+        Resolved++;
         if (ListFails is not null)
             throw ListFails;
+        if (FolderFails.TryGetValue(url, out var failure))
+            throw failure;
         return Folders.ContainsKey(url) ? new RemoteFolder("drive1", url, "folder", url) : throw new GraphRequestException(HttpStatusCode.NotFound, "GET", url, "{\"error\":{\"code\":\"itemNotFound\"}}");
     }
 
@@ -207,6 +218,6 @@ public sealed class FakeFiles : IFiles
 
     public void SignIn() { }
 
-    public PermissionProblem? Explain(Exception error) =>
+    public PermissionProblem? Explain(Exception error) => ExplainWith is not null ? ExplainWith(error) :
         error is GraphRequestException { Status: HttpStatusCode.Forbidden } g ? PermissionProblems.Refused(g, "the folder", ["Files.ReadWrite.All"]) : null;
 }

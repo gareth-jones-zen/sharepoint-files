@@ -31,6 +31,9 @@ public sealed class SourceResult(string name)
     public List<string> Problems { get; } = [];
     public string? Queued { get; set; }
     public string? Note { get; set; }
+
+    /// <summary>Folders the person can't read (0.3.0): skipped, each with why.</summary>
+    public List<(string Label, string Reason)> Refused { get; } = [];
 }
 
 /// <summary>Fetching, converting and filing one source's files: the folders listed in order of preference, each
@@ -56,13 +59,24 @@ public sealed class Sync(Config config, IFiles files, CliHost host, Action<strin
         var latestBefore = periods.Select(p => p.Key).DefaultIfEmpty("").Max(StringComparer.Ordinal)!;
 
         // Every folder is listed before anything is judged: a folder that can't be read would let a less preferred
-        // folder's copy win, so then nothing is done for this source.
+        // folder's copy win, so then nothing is done for this source. The exception (0.3.0) is a folder the person
+        // can't read (Graph's 403 with the permission held, or a 404): skipped, and the source reads what it can, so
+        // someone who can open only the archive still gets its decks; when the folder can be read again, its copy
+        // replaces a less preferred one as usual. If no folder can be read, nothing is done.
         var candidates = new List<Candidate>();
         for (var i = 0; i < source.Folders.Count; i++)
         {
             var folder = source.Folders[i];
-            var remote = files.Resolve(folder.Url);
-            var listed = files.List(remote);
+            IReadOnlyList<RemoteFile> listed;
+            try
+            {
+                listed = files.List(files.Resolve(folder.Url));
+            }
+            catch (Exception error) when (error is GraphRequestException && AccessRefusal.Reason(error, files.Explain(error)) is { } why)
+            {
+                result.Refused.Add((folder.Label, why));
+                continue;
+            }
             result.Folders.Add((folder.Label, folder.Url, listed.Count));
             foreach (var file in listed.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
             {
@@ -99,9 +113,9 @@ public sealed class Sync(Config config, IFiles files, CliHost host, Action<strin
             if (source.Job is not null && newPeriods.Count > 0)
             {
                 var newest = newPeriods.Max(StringComparer.Ordinal)!;
-                result.Note = hadFiled && string.CompareOrdinal(newest, latestBefore) > 0
-                    ? $"a run would queue job {source.Job} for {newest}"
-                    : $"no summary would be queued (a first fill or a backfill); `summary {source.Name} {newest}` queues one";
+                result.Note = !hadFiled || string.CompareOrdinal(newest, latestBefore) > 0
+                    ? $"a run would queue job {source.Job} for {newest}{(hadFiled ? "" : " only (a first fill)")}; a backfill queues none"
+                    : $"no summary would be queued; `summary {source.Name} {newest}` queues one";
             }
             return result;
         }
@@ -114,8 +128,12 @@ public sealed class Sync(Config config, IFiles files, CliHost host, Action<strin
             var newest = newPeriods.Max(StringComparer.Ordinal)!;
             if (source.Job is not null)
             {
-                if (hadFiled && string.CompareOrdinal(newest, latestBefore) > 0)
+                // A run's first fill (0.3.0) files every month from since and queues the newest only, so the first
+                // summary has the month before to compare with and there's no summary for each backfilled month.
+                if (!hadFiled || string.CompareOrdinal(newest, latestBefore) > 0)
                 {
+                    if (!hadFiled)
+                        log($"{source.Name}: {string.Join(", ", newPeriods)} filed with nothing filed before (a first fill): the summary queued for {newest} only");
                     try
                     {
                         QueueJob(source, newest, st);
@@ -134,7 +152,7 @@ public sealed class Sync(Config config, IFiles files, CliHost host, Action<strin
                     }
                 }
                 else
-                    log($"{source.Name}: {string.Join(", ", newPeriods)} filed with nothing filed before (a first fill): no summary queued; `summary {source.Name} {newest}` queues one");
+                    log($"{source.Name}: {string.Join(", ", newPeriods)} filed, none newer than {latestBefore}: no summary queued; `summary {source.Name} {newest}` queues one");
             }
             if (source.Review)
                 foreach (var p in newPeriods)
