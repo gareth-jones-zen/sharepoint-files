@@ -24,6 +24,7 @@ public sealed class Sandbox : IDisposable
     public List<string> Shelled { get; } = [];
     public List<string> Notified { get; } = [];
     public DateTime Now { get; set; } = new(2026, 12, 1, 7, 45, 0);
+    public WinBackground.SettleOptions? Settle { get; set; }
 
     public Sandbox(string extra = "", string source = "")
     {
@@ -83,6 +84,7 @@ public sealed class Sandbox : IDisposable
         },
         Lock = false,
         Interactive = false,
+        Settle = Settle,
     };
 
     public int Run(params string[] args) => Cli.Run(["--config", ConfigPath, .. args], Host());

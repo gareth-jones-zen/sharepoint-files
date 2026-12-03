@@ -59,6 +59,7 @@ permission.
 ```toml
 base = "base-config.toml"     # optional: settings shared with other tools (sign-in, paths, [git], [review])
 login_hint = "you@example.com"
+# settle_minutes = 5              # quiet retries for this long after a wake or logon (0.2.0; 0 to 60, 0 off; usually from the base)
 # scope = "Files.ReadWrite.All"   # or Files.Read.All: the one permission it asks for
 # log_file, state_file            # default %LOCALAPPDATA%\sharepoint-files\
 # journal_file = "%LOCALAPPDATA%/my-tools/journal.jsonl"   # the shared activity journal (optional)
@@ -237,12 +238,21 @@ The task runs `sharepoint-files-background.exe --config <file> run` as you, only
 rights; a missed run is caught up. `[schedule]` is background-tools-lib's shared table (`daily_at`, `every_minutes`,
 `at_logon`, `after_unlock_minutes`, `hours`, `days`, `end_date`); the default is daily at 07:45 and at logon.
 
+The task lives in Task Scheduler's own folder for your user (0.2.0; one registered earlier keeps working in the root
+until the next `autostart on` moves it), and `autostart on` or `off` changes only a task that runs this copy's exe.
+With `RIGHT_HAND_TASKS=off` set, `autostart` changes nothing (for test machines).
+
 ## When something fails
 
 - **Success is silent.** The log (`log_file`) has a line for each file filed, and the journal a line each.
 - **A failure that may clear by itself** (the network, Graph, a folder briefly unreadable) is logged, and notified on
   the third failed run in a row; **one that won't** (the settings, the sign-in, a permission) at once. Once, until a run
   succeeds.
+- **Quieter just after a wake (0.2.0).** The task often starts as the laptop wakes or you log on. A failure that
+  passes by itself (the sign-in not ready, the network, a file held open) in the first **`settle_minutes`** (top level,
+  usually in the base file; a whole number from 0 to 60, **default 5**, 0 turns it off) isn't counted or notified: the
+  log says `settle: held, not notified: ...`, and the run tries again after 15 seconds, then every 30 seconds. Only a
+  failure still there after the window is handled as above, with "(also failing since 08:44, just after waking)".
 - **A permission or sign-in problem says which kind it is**, through background-tools-lib's permission helper: not
   consented (run `sharepoint-files sign-in`), needs an admin's approval (the request for IT, word for word), the
   sign-in expired, or refused by Graph with the permission held (a folder you can't read). Nothing local is touched.

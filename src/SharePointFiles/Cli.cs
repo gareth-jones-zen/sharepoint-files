@@ -30,6 +30,9 @@ public sealed class CliHost
     public bool Lock { get; init; } = true;
     /// <summary>False for the windowless exe: never a browser, and failures are notified.</summary>
     public bool Interactive { get; init; } = true;
+    /// <summary>The windowless run's settling (0.2.0): its Settling, Window and Delay are used; the wakes come from
+    /// <see cref="Cli.SettleSource"/>, else the machine's, when it gives none.</summary>
+    public SettleOptions? Settle { get; init; }
 }
 
 /// <summary>sharepoint-files: watches SharePoint folders named in its settings, keeps each new or changed file of the
@@ -134,7 +137,16 @@ public static class Cli
                 _ => options.DryRun ? Mode.Plan : Mode.Run,
             };
             using var held = host.Lock && mode != Mode.Plan ? Locks.Exclusive("sharepoint-files-" + Locks.Key(config.Path), 900, "sharepoint-files run") : null;
-            return Fetch(config, options, mode, host);
+            if (host.Interactive || options.Command != "run" || mode != Mode.Run)
+                return Fetch(config, options, mode, host, null);
+            // The task's run just after a wake or logon (0.2.0): a transient failure (the sign-in, the network, a file
+            // lock) is retried quietly, after 15 s then every 30 s, and counted and notified only if it outlasts
+            // settle_minutes. Each try reads the state afresh; files already kept are found unchanged.
+            var settle = new SettleOptions
+            {
+                What = "run", Settling = host.Settle?.Settling ?? SettleSource, Window = host.Settle?.Window, Delay = host.Settle?.Delay,
+            };
+            return WinBackground.Settle.Run(() => Fetch(config, options, mode, host, settle), Logger.Create(config.LogFile, null, clock: host.Now), settle);
         }
         catch (UsageException error)
         {
@@ -146,7 +158,7 @@ public static class Cli
         catch (SignInNeededException error)
         {
             var why = config is null ? null : PermissionProblems.Classify(error, [config.Scope], GraphFiles.Context);
-            var message = why?.Message ?? $"sign-in needed: {error.Message}";
+            var message = (why?.Message ?? $"sign-in needed: {error.Message}") + WinBackground.Settle.Note(error);
             host.Err.WriteLine(message);
             if (config is not null && options.Command is "run" or "backfill")
                 Failed(config, host, message, now: true);
@@ -154,7 +166,8 @@ public static class Cli
         }
         catch (Exception error)
         {
-            var message = error is InvalidDataException or GraphRequestException or IOException ? error.Message : $"{error.GetType().Name}: {error.Message}";
+            var message = (error is InvalidDataException or GraphRequestException or IOException ? error.Message : FailureText.Line(error))
+                          + WinBackground.Settle.Note(error);
             host.Err.WriteLine(message);
             if (options.Command is "run" or "backfill" && config is not null)
                 Failed(config, host, message, now: false);
@@ -162,7 +175,21 @@ public static class Cli
         }
     }
 
-    private static int Fetch(Config config, Options options, Mode mode, CliHost host)
+    /// <summary>Where the task's run learns of the last wake or logon: the machine's when null. Tests set their own, so
+    /// nothing depends on when the test machine woke.</summary>
+    public static Settling? SettleSource { get; set; }
+
+    /// <summary>True when <paramref name="error"/> would be held by <paramref name="settle"/> now: transient, and inside
+    /// the window. A source's failure like that is thrown to Settle rather than recorded as the source's problem.</summary>
+    private static bool Held(Exception error, SettleOptions? settle)
+    {
+        if (settle is null || !Transient.Is(error))
+            return false;
+        var settling = settle.Settling ?? Settling.Default;
+        return settling.Ends(settle.Window ?? Settling.Window) is { } end && settling.UtcNow < end;
+    }
+
+    private static int Fetch(Config config, Options options, Mode mode, CliHost host, SettleOptions? settle)
     {
         var log = mode == Mode.Plan ? (_ => { }) : Logger.Create(config.LogFile, null, clock: host.Now);
         if (!config.Enabled)
@@ -204,7 +231,7 @@ public static class Cli
             {
                 result = sync.Process(source, working, mode, since);
             }
-            catch (Exception error) when (error is not UsageException)
+            catch (Exception error) when (error is not UsageException && !Held(error, settle))
             {
                 listedAll = false;
                 if (files.Explain(error) is { } why)
@@ -396,7 +423,7 @@ public static class Cli
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path + ".tmp", state.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(path + ".tmp", path, true);
+        AtomicFile.Replace(path + ".tmp", path, "sharepoint-files' state");   // retried while another program has it open, then named
     }
 
     private static int Autostart(Config config, string action, CliHost host)

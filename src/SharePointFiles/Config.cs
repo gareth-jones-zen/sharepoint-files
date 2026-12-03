@@ -106,7 +106,7 @@ public sealed class Config
     public static readonly string[] KnownKeys =
     [
         "log_file", "state_file", "journal_file", "login_hint", "tenant", "msal_cache", "scope", "enabled", "notify",
-        "source", "claude_headless", "git", "review", "schedule",
+        "source", "claude_headless", "git", "review", "schedule", Settling.SettingName,
     ];
 
     private static readonly string[] SourceKeys =
@@ -165,6 +165,7 @@ public sealed class Config
             if (text.StartsWith('﻿'))
                 text = text[1..];
             var read = BaseSettings.Read(text, full, env, KnownKeys);
+            Settling.Configure(read.Raw, full);   // settle_minutes (0.2.0): the window after a wake or logon
             raw = read.Raw;
             env = read.Env;
         }
