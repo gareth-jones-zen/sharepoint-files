@@ -227,7 +227,7 @@ public static class Cli
         var state = LoadState(config.StateFile);
         var working = mode == Mode.Plan ? (JsonObject)state.DeepClone() : state;
         var files = host.Files(config, false, log);
-        var sync = new Sync(config, files, host, log);
+        var sync = new Sync(config, files, host, log, error => Held(error, settle));
         var problems = new List<string>();
         PermissionProblem? permission = null;
         var listedAll = true;

@@ -173,6 +173,9 @@ public sealed class FakeFiles : IFiles
     public bool PdfFails { get; set; }
     public Exception? ListFails { get; set; }
 
+    /// <summary>Every download's failure, while set (Graph throttling the content, say).</summary>
+    public Exception? ContentFails { get; set; }
+
     /// <summary>One folder's own failure, by URL (a folder the person can't read, say).</summary>
     public Dictionary<string, Exception> FolderFails { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -209,6 +212,8 @@ public sealed class FakeFiles : IFiles
 
     public byte[] Content(RemoteFile file)
     {
+        if (ContentFails is not null)
+            throw ContentFails;
         Downloads.Add(file.Name);
         return Bytes[file.Key];
     }

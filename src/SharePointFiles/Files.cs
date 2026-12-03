@@ -125,7 +125,7 @@ public sealed class GraphFiles(GraphClient client, string scope) : IFiles
     {
         var reply = client.SendRawAsync(HttpMethod.Get, url, policy: GraphRetryPolicy.Read, scopes: Scopes).GetAwaiter().GetResult();
         if (!reply.IsSuccess)
-            throw new GraphRequestException(reply.Status, "GET", Graph.BaseUrl + url, Encoding.UTF8.GetString(reply.Body));
+            throw new GraphRequestException(reply.Status, "GET", Graph.BaseUrl + url, Encoding.UTF8.GetString(reply.Body), reply.RetryAfter);
         return reply.Body;
     }
 }

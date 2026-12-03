@@ -38,8 +38,10 @@ public sealed class SourceResult(string name)
 
 /// <summary>Fetching, converting and filing one source's files: the folders listed in order of preference, each
 /// matching file read once (a new cTag means new content to look at), its period read from its first slide (or a
-/// settings rule), the original and Graph's PDF kept outside the repo, the markdown written into it.</summary>
-public sealed class Sync(Config config, IFiles files, CliHost host, Action<string> log)
+/// settings rule), the original and Graph's PDF kept outside the repo, the markdown written into it.
+/// <paramref name="held"/> says whether a failure would be held by the task's Settle now (passing, just after a wake):
+/// such a failure is thrown to it rather than recorded as a file's problem or a missing PDF (0.3.2).</summary>
+public sealed class Sync(Config config, IFiles files, CliHost host, Action<string> log, Func<Exception, bool>? held = null)
 {
     internal static readonly string[] OfficeTypes = ["pptx", "ppt", "docx", "doc", "xlsx", "xls"];
 
@@ -99,7 +101,8 @@ public sealed class Sync(Config config, IFiles files, CliHost host, Action<strin
                 Judge(source, c, known, periods, st, mode, since, result, newPeriods);
             }
             catch (Exception error) when (error is not (SignInNeededException or OperationCanceledException)
-                                          && !(error is GraphRequestException g && g.Status is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden))
+                                          && !(error is GraphRequestException g && g.Status is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+                                          && held?.Invoke(error) != true)
             {
                 var what = error is DeckException or IOException or InvalidDataException or GraphRequestException ? error.Message : $"{error.GetType().Name}: {error.Message}";
                 result.Findings.Add(new Finding(c.Folder.Label, c.File.Name, c.File.Size, c.File.Modified, null, "failed", what));
@@ -372,7 +375,8 @@ public sealed class Sync(Config config, IFiles files, CliHost host, Action<strin
                 Save(pdf, files.Pdf(file));
                 pdfPath = pdf;
             }
-            catch (Exception error) when (error is GraphRequestException or IOException or HttpRequestException or TaskCanceledException or TimeoutException)
+            catch (Exception error) when ((error is GraphRequestException or IOException or HttpRequestException or TaskCanceledException or TimeoutException)
+                                          && held?.Invoke(error) != true)
             {
                 pdfWhy = error.Message.Length > 200 ? error.Message[..200] : error.Message;
                 log($"{source.Name}: no PDF of {file.Name} ({period.Key}) from Graph: {pdfWhy}");
