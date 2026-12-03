@@ -258,7 +258,9 @@ rights; a missed run is caught up. `[schedule]` is background-tools-lib's shared
 
 The task lives in Task Scheduler's own folder for your user (0.2.0; one registered earlier keeps working in the root
 until the next `autostart on` moves it), and `autostart on` or `off` changes only a task that runs this copy's exe.
-With `RIGHT_HAND_TASKS=off` set, `autostart` changes nothing (for test machines).
+With `RIGHT_HAND_TASKS=off` set, `autostart` changes nothing (for test machines). When Task Scheduler refuses a
+change, or the task belongs to another copy, `autostart` prints the reason on one line (with "Run `autostart on` again
+in a minute." where retrying may help) and exits 1 (0.3.1).
 
 ## When something fails
 

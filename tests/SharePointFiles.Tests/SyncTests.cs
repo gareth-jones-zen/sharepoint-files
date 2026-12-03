@@ -554,6 +554,56 @@ public class ConfigTests
         }
     }
 
+    /// <summary>A task Task Scheduler won't change: Enable refused (worth a retry), Disable another copy's.</summary>
+    private sealed class RefusingTask : WinBackground.ITask
+    {
+        public string Name => Cli.TaskName;
+        public string Enable(string exe, IReadOnlyList<string> args, string? workingDir) => Enable(exe, args, workingDir, WinBackground.TaskSchedule.Watcher);
+        public string Enable(string exe, IReadOnlyList<string> args, string? workingDir, WinBackground.TaskSchedule schedule) =>
+            throw new WinBackground.TaskChangeException("Task Scheduler refused the change: access is denied", retry: true);
+        public bool Disable() => throw new WinBackground.TaskOwnedElsewhereException(Name, @"\right-hand\alex\", @"C:\other\sharepoint-files-background.exe",
+            @"'sharepoint-files' runs another copy's exe (C:\other\sharepoint-files-background.exe): turn it off there");
+        public bool Stop() => true;
+        public IReadOnlyDictionary<string, string>? Status() => null;
+    }
+
+    [Fact]
+    public void A_refused_task_change_is_one_line_and_exit_1()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "spf-autostart-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var path = Config.CreateDefault(Path.Combine(folder, "config.toml"));
+            (int, string, string) Run(string action)
+            {
+                var (output, errors) = (new StringWriter(), new StringWriter());
+                var host = new CliHost
+                {
+                    Out = output, Err = errors, Env = name => name == "LOCALAPPDATA" ? folder : null, Lock = false,
+                    Task = () => new RefusingTask(), ProgramDir = folder,
+                    Files = (_, _, _) => throw new InvalidOperationException("no Graph for autostart"),
+                };
+                return (Cli.Run(["--config", path, "autostart", action], host), output.ToString(), errors.ToString());
+            }
+
+            var (code, output, errors) = Run("on");
+            Assert.Equal(1, code);
+            Assert.Equal("", output);
+            Assert.Equal("Task Scheduler refused the change: access is denied. Run `autostart on` again in a minute." + Environment.NewLine, errors);
+
+            (code, output, errors) = Run("off");
+            Assert.Equal(1, code);
+            Assert.Equal("", output);
+            Assert.Single(errors.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+            Assert.DoesNotContain("again in a minute", errors);
+            Assert.DoesNotContain("Exception", errors);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
     [Fact]
     public void Share_ids_are_unpadded_base64url_of_the_encoded_address()
     {
