@@ -6,8 +6,7 @@ public class ConvertTests
     [Fact]
     public void The_convert_command_writes_a_deck_as_markdown()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "spf-convert-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(folder);
+        var folder = TestTemp.NewFolder("convert");
         try
         {
             var deck = Path.Combine(folder, "deck.pptx");
@@ -18,7 +17,7 @@ public class ConvertTests
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestTemp.Delete(folder);
         }
     }
 }

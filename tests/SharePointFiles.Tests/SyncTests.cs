@@ -12,7 +12,7 @@ public sealed class Sandbox : IDisposable
     public const string Archive = "https://example.sharepoint.com/sites/Team/Shared Documents/Archive";
     public const string TeamArchive = "https://example.sharepoint.com/sites/Other/Shared Documents/Archive";
 
-    public string Root { get; } = Path.Combine(Path.GetTempPath(), "spf-tests-" + Guid.NewGuid().ToString("N"));
+    public string Root { get; } = TestTemp.NewFolder("sandbox");
     public string ConfigPath => Path.Combine(Root, "config", "sharepoint-files.toml");
     public string Originals => Path.Combine(Root, "originals");
     public string Reports => Path.Combine(Root, "reports", "monthly");
@@ -94,18 +94,7 @@ public sealed class Sandbox : IDisposable
 
     public string Markdown(string period) => File.ReadAllText(Path.Combine(Reports, $"{period}-deck.md"));
 
-    public void Dispose()
-    {
-        try
-        {
-            foreach (var f in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
-                File.SetAttributes(f, FileAttributes.Normal);
-            Directory.Delete(Root, true);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(Root);
 }
 
 public class SyncTests
@@ -480,7 +469,7 @@ public class SyncTests
     {
         try
         {
-            Git(Path.GetTempPath(), "--version");
+            Git(TestTemp.RunFolder, "--version");
             return true;
         }
         catch (Exception)
@@ -511,8 +500,7 @@ public class ConfigTests
     [InlineData("[[source]]\nname = \"x\"\nfolders = [\"https://example.sharepoint.com/a\"]\noriginals = \"o\"\nfolder = \"f\"\ntitle = '(?P<month>\\w+)'\n", "named groups month and year")]
     public void Settings_that_cant_be_used_say_why(string toml, string expected)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "spf-config-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(folder);
+        var folder = TestTemp.NewFolder("config");
         try
         {
             var path = Path.Combine(folder, "s.toml");
@@ -522,14 +510,14 @@ public class ConfigTests
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestTemp.Delete(folder);
         }
     }
 
     [Fact]
     public void The_template_loads_and_a_run_with_no_source_yet_is_quiet()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "spf-config-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(TestTemp.RunFolder, "config-" + Guid.NewGuid().ToString("N"));
         try
         {
             var path = Config.CreateDefault(Path.Combine(folder, "config.toml"));
@@ -550,7 +538,7 @@ public class ConfigTests
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestTemp.Delete(folder);
         }
     }
 
@@ -570,7 +558,7 @@ public class ConfigTests
     [Fact]
     public void A_refused_task_change_is_one_line_and_exit_1()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "spf-autostart-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(TestTemp.RunFolder, "autostart-" + Guid.NewGuid().ToString("N"));
         try
         {
             var path = Config.CreateDefault(Path.Combine(folder, "config.toml"));
@@ -600,7 +588,7 @@ public class ConfigTests
         }
         finally
         {
-            Directory.Delete(folder, true);
+            TestTemp.Delete(folder);
         }
     }
 
